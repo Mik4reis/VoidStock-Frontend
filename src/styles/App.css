@@ -1,0 +1,19 @@
+.app {
+  min-height: 100vh;
+  width: 100%;
+  font-family: Inter, 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+}
+
+.app--auth {
+  background:
+    radial-gradient(circle at 8% 0%, rgba(125, 88, 255, 0.24), transparent 44%),
+    radial-gradient(circle at 92% 100%, rgba(151, 118, 255, 0.2), transparent 38%),
+    #f3f1ff;
+}
+
+.app--dashboard {
+  background:
+    radial-gradient(circle at 5% 5%, rgba(112, 71, 221, 0.16), transparent 32%),
+    radial-gradient(circle at 90% 0%, rgba(162, 128, 255, 0.15), transparent 28%),
+    #f5f3ff;
+}

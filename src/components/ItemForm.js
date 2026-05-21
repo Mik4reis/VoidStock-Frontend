@@ -1,65 +1,72 @@
 import React, { useState } from 'react';
-import CategorySelector from './CategorySelector';
 import API_URL from '../config';
-import { useCategoriesFetch } from '../hooks/useCategoriesFetch';
 import '../styles/ItemForm.css';
+
+const COMPONENT_CATEGORIES = [
+  { value: 1, label: 'Motores' },
+  { value: 2, label: 'Sensores' },
+  { value: 3, label: 'Estrutural' }
+];
+
+const STATUS_OPTIONS = [
+  { value: 1, label: 'Disponível' },
+  { value: 2, label: 'Danificado' },
+  { value: 3, label: 'Retirado' },
+  { value: 4, label: 'Emprestado' }
+];
 
 /**
  * ItemForm Component
  * 
- * Formulário responsivo para criação de novos itens de patrimônio.
- * Integra CategorySelector para seleção de categoria.
+ * Formulário responsivo para criação de novos componentes.
  * Inclui validação visual, feedback de sucesso/erro e loading states.
  */
 function ItemForm({ onItemCreated, onCancel }) {
   const [formData, setFormData] = useState({
-    description: '',
-    serialNumber: '',
-    categoryId: null,
-    quantity: 1,
-    location: '',
-    status: 'Disponível',
-    unitValue: 0,
-    entryDate: new Date().toISOString().split('T')[0],
-    notes: ''
+    componentName: '',
+    componentClass: '',
+    status: 1,
+    details: '',
+    value: '',
+    addressId: '',
+    quantity: 1
   });
 
   const [errors, setErrors] = useState({});
   const [successMessage, setSuccessMessage] = useState('');
   const [loading, setLoading] = useState(false);
-  const { categories, loading: categoriesLoading, error: categoriesError } = useCategoriesFetch();
-  const selectedCategory = categories.find(
-    (category) => String(category.id) === String(formData.categoryId)
-  );
-
-  const statusOptions = ['Disponível', 'Danificado', 'Emprestado', 'Arquivado'];
 
   // Validação do formulário
   const validateForm = () => {
     const newErrors = {};
 
-    if (!formData.description.trim()) {
-      newErrors.description = 'Descrição é obrigatória';
+    if (!formData.componentName.trim()) {
+      newErrors.componentName = 'Nome é obrigatório';
     }
 
-    if (!formData.serialNumber.trim()) {
-      newErrors.serialNumber = 'Número de série é obrigatório';
+    const classValue = Number(formData.componentClass);
+    if (!classValue || classValue < 1) {
+      newErrors.componentClass = 'Categoria é obrigatória';
     }
 
-    if (!formData.categoryId) {
-      newErrors.categoryId = 'Categoria é obrigatória';
+    const statusValue = Number(formData.status);
+    if (!statusValue || statusValue < 1) {
+      newErrors.status = 'Status é obrigatório';
     }
 
-    if (formData.quantity < 1) {
+    const addressValue = Number(formData.addressId);
+    if (!addressValue || addressValue < 1) {
+      newErrors.addressId = 'Endereço é obrigatório';
+    }
+
+    const quantityValue = Number(formData.quantity);
+    if (!quantityValue || quantityValue < 1) {
       newErrors.quantity = 'Quantidade deve ser maior que 0';
     }
 
-    if (!formData.location.trim()) {
-      newErrors.location = 'Localização é obrigatória';
-    }
-
-    if (formData.unitValue < 0) {
-      newErrors.unitValue = 'Valor unitário não pode ser negativo';
+    const valueNumber = formData.value === '' ? null : Number(formData.value);
+    if (valueNumber !== null && (Number.isNaN(valueNumber) || valueNumber < 0)) {
+      newErrors.value = 'Valor não pode ser negativo';
     }
 
     setErrors(newErrors);
@@ -85,28 +92,15 @@ function ItemForm({ onItemCreated, onCancel }) {
   // Handle number input
   const handleNumberChange = (e) => {
     const { name, value } = e.target;
+    const parsedValue = value === '' ? '' : Number(value);
     setFormData(prev => ({
       ...prev,
-      [name]: parseFloat(value) || 0
+      [name]: Number.isNaN(parsedValue) ? '' : parsedValue
     }));
     if (errors[name]) {
       setErrors(prev => ({
         ...prev,
         [name]: ''
-      }));
-    }
-  };
-
-  // Handle category change
-  const handleCategoryChange = (categoryId) => {
-    setFormData(prev => ({
-      ...prev,
-      categoryId
-    }));
-    if (errors.categoryId) {
-      setErrors(prev => ({
-        ...prev,
-        categoryId: ''
       }));
     }
   };
@@ -123,41 +117,45 @@ function ItemForm({ onItemCreated, onCancel }) {
       setLoading(true);
       setSuccessMessage('');
 
+      const addressValue = Number(formData.addressId);
+      const quantityValue = Number(formData.quantity);
+      const classValue = Number(formData.componentClass);
+      const statusValue = Number(formData.status);
+      const params = new URLSearchParams();
+      params.set('ComponentName', formData.componentName.trim());
+      params.set('ComponentClass', String(classValue));
+      params.set('Status', String(statusValue));
+      params.set('Address', String(addressValue));
+      params.set('Quantity', String(quantityValue));
+      if (formData.details.trim()) {
+        params.set('Details', formData.details.trim());
+      }
+      if (formData.value !== '') {
+        params.set('Value', String(Number(formData.value)));
+      }
       const token = localStorage.getItem('voidVssToken');
-      const response = await fetch(`${API_URL}/item`, {
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : undefined;
+      const response = await fetch(`${API_URL}/api/Component/insertComponent?${params.toString()}`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          description: formData.description.trim(),
-          serialNumber: formData.serialNumber.trim(),
-          category: selectedCategory?.name || '',
-          quantity: formData.quantity,
-          location: formData.location.trim(),
-          status: formData.status,
-          unitValue: formData.unitValue,
-          entryDate: formData.entryDate,
-          notes: formData.notes.trim()
-        })
+        headers
       });
 
       if (response.ok) {
-        const createdItem = await response.json();
-        setSuccessMessage('✓ Item criado com sucesso!');
+        const contentType = response.headers.get('content-type') || '';
+        const createdItem = contentType.includes('application/json')
+          ? await response.json()
+          : null;
+        setSuccessMessage('✓ Componente criado com sucesso!');
         
         // Reset form
         setFormData({
-          description: '',
-          serialNumber: '',
-          categoryId: null,
-          quantity: 1,
-          location: '',
-          status: 'Disponível',
-          unitValue: 0,
-          entryDate: new Date().toISOString().split('T')[0],
-          notes: ''
+          componentName: '',
+          componentClass: '',
+          status: 1,
+          details: '',
+          value: '',
+          addressId: '',
+          quantity: 1
         });
         setErrors({});
 
@@ -166,8 +164,18 @@ function ItemForm({ onItemCreated, onCancel }) {
           setTimeout(() => onItemCreated(createdItem), 1000);
         }
       } else {
-        const errorData = await response.json();
-        setErrors({ form: errorData.error || 'Erro ao criar item' });
+        const contentType = response.headers.get('content-type') || '';
+        let errorMessage = 'Erro ao criar componente';
+        if (contentType.includes('application/json')) {
+          const errorData = await response.json();
+          errorMessage = errorData.error || errorMessage;
+        } else {
+          const errorText = await response.text();
+          if (errorText) {
+            errorMessage = errorText;
+          }
+        }
+        setErrors({ form: errorMessage });
       }
     } catch (error) {
       console.error('Erro:', error);
@@ -202,60 +210,107 @@ function ItemForm({ onItemCreated, onCancel }) {
         <form onSubmit={handleSubmit} className="item-form">
           <section className="item-form-section">
             <h3>Informações principais</h3>
-            <div className={`form-group ${errors.description ? 'error' : ''}`}>
-              <label htmlFor="description" className="required">
-                Descrição do componente
+            <div className={`form-group ${errors.componentName ? 'error' : ''}`}>
+              <label htmlFor="componentName" className="required">
+                Nome do componente
               </label>
               <input
                 type="text"
-                id="description"
-                name="description"
-                placeholder="Ex: Motor elétrico 110V"
-                value={formData.description}
+                id="componentName"
+                name="componentName"
+                placeholder="Ex: Motor elétrico"
+                value={formData.componentName}
                 onChange={handleChange}
                 disabled={loading}
               />
-              {errors.description && (
-                <span className="error-message">{errors.description}</span>
+              {errors.componentName && (
+                <span className="error-message">{errors.componentName}</span>
               )}
             </div>
 
-            <div className={`form-group ${errors.serialNumber ? 'error' : ''}`}>
-              <label htmlFor="serialNumber" className="required">
-                Número de série
+            <div className={`form-group ${errors.componentClass ? 'error' : ''}`}>
+              <label htmlFor="componentClass" className="required">
+                Categoria do componente
               </label>
-              <input
-                type="text"
-                id="serialNumber"
-                name="serialNumber"
-                placeholder="Ex: SN-2026-001"
-                value={formData.serialNumber}
-                onChange={handleChange}
+              <select
+                id="componentClass"
+                name="componentClass"
+                value={formData.componentClass || ''}
+                onChange={handleNumberChange}
                 disabled={loading}
-              />
-              {errors.serialNumber && (
-                <span className="error-message">{errors.serialNumber}</span>
+              >
+                <option value="">Selecione uma categoria</option>
+                {COMPONENT_CATEGORIES.map((category) => (
+                  <option key={category.value} value={category.value}>
+                    {category.label}
+                  </option>
+                ))}
+              </select>
+              {errors.componentClass && (
+                <span className="error-message">{errors.componentClass}</span>
               )}
             </div>
           </section>
 
           <section className="item-form-section">
-            <h3>Categoria</h3>
-            <div className={`form-group ${errors.categoryId ? 'error' : ''}`}>
-              <CategorySelector
-                categories={categories}
-                loading={categoriesLoading}
-                error={errors.categoryId || categoriesError}
-                value={formData.categoryId}
-                onChange={handleCategoryChange}
-                required={true}
-                disabled={loading || categoriesLoading}
+            <h3>Status e detalhes</h3>
+            <div className="form-row">
+              <div className={`form-group ${errors.status ? 'error' : ''}`}>
+                <label htmlFor="status" className="required">
+                  Status
+                </label>
+                <select
+                  id="status"
+                  name="status"
+                  value={formData.status}
+                  onChange={handleNumberChange}
+                  disabled={loading}
+                >
+                  {STATUS_OPTIONS.map((status) => (
+                    <option key={status.value} value={status.value}>
+                      {status.label}
+                    </option>
+                  ))}
+                </select>
+                {errors.status && (
+                  <span className="error-message">{errors.status}</span>
+                )}
+              </div>
+
+              <div className={`form-group ${errors.value ? 'error' : ''}`}>
+                <label htmlFor="value">Valor (R$)</label>
+                <input
+                  type="number"
+                  id="value"
+                  name="value"
+                  min="0"
+                  step="0.01"
+                  value={formData.value}
+                  onChange={handleNumberChange}
+                  disabled={loading}
+                />
+                {errors.value && (
+                  <span className="error-message">{errors.value}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="details">Detalhes</label>
+              <textarea
+                id="details"
+                name="details"
+                placeholder="Observações sobre o componente (opcional)"
+                value={formData.details}
+                onChange={handleChange}
+                rows="3"
+                disabled={loading}
               />
             </div>
           </section>
 
           <section className="item-form-section">
-            <h3>Estoque e localização</h3>
+            <h3>Endereço e quantidade</h3>
             <div className="form-row">
               <div className={`form-group ${errors.quantity ? 'error' : ''}`}>
                 <label htmlFor="quantity" className="required">
@@ -275,87 +330,24 @@ function ItemForm({ onItemCreated, onCancel }) {
                 )}
               </div>
 
-              <div className={`form-group ${errors.unitValue ? 'error' : ''}`}>
-                <label htmlFor="unitValue">Valor unitário (R$)</label>
+              <div className={`form-group ${errors.addressId ? 'error' : ''}`}>
+                <label htmlFor="addressId" className="required">
+                  Endereço (ID)
+                </label>
                 <input
                   type="number"
-                  id="unitValue"
-                  name="unitValue"
-                  min="0"
-                  step="0.01"
-                  value={formData.unitValue}
+                  id="addressId"
+                  name="addressId"
+                  min="1"
+                  step="1"
+                  value={formData.addressId}
                   onChange={handleNumberChange}
                   disabled={loading}
                 />
-                {errors.unitValue && (
-                  <span className="error-message">{errors.unitValue}</span>
+                {errors.addressId && (
+                  <span className="error-message">{errors.addressId}</span>
                 )}
               </div>
-            </div>
-
-            <div className={`form-group ${errors.location ? 'error' : ''}`}>
-              <label htmlFor="location" className="required">
-                Localização (P-C-G)
-              </label>
-              <input
-                type="text"
-                id="location"
-                name="location"
-                placeholder="Ex: P1-C5-G3 (Prateleira-Caixa-Gaveta)"
-                value={formData.location}
-                onChange={handleChange}
-                disabled={loading}
-              />
-              <span className="form-hint">
-                Formato obrigatório: Prateleira-Caixa-Gaveta (ex: P1-C5-G3)
-              </span>
-              {errors.location && (
-                <span className="error-message">{errors.location}</span>
-              )}
-            </div>
-
-            <div className="form-row">
-              <div className="form-group">
-                <label htmlFor="status">Status</label>
-                <select
-                  id="status"
-                  name="status"
-                  value={formData.status}
-                  onChange={handleChange}
-                  disabled={loading}
-                >
-                  {statusOptions.map(status => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label htmlFor="entryDate">Data de entrada</label>
-                <input
-                  type="date"
-                  id="entryDate"
-                  name="entryDate"
-                  value={formData.entryDate}
-                  onChange={handleChange}
-                  disabled={loading}
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="notes">Observações</label>
-              <textarea
-                id="notes"
-                name="notes"
-                placeholder="Adicione observações sobre o item (opcional)"
-                value={formData.notes}
-                onChange={handleChange}
-                rows="3"
-                disabled={loading}
-              />
             </div>
           </section>
 

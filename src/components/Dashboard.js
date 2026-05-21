@@ -1,7 +1,53 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import API_URL from '../config';
 import ItemForm from './ItemForm';
 import '../styles/Dashboard.css';
+
+const CATEGORY_LABELS = {
+  1: 'Motores',
+  2: 'Sensores',
+  3: 'Estrutural'
+};
+
+const STATUS_LABELS = {
+  1: 'Disponível',
+  2: 'Danificado',
+  3: 'Retirado',
+  4: 'Emprestado'
+};
+
+const normalizeComponent = (component, index) => {
+  const pickValue = (keys) =>
+    keys.reduce((value, key) => (value ?? component?.[key]), undefined);
+
+  const id =
+    pickValue(['id', 'Id', 'componentId', 'ComponentId', 'componentID', 'ComponentID']) ??
+    `${pickValue(['componentName', 'ComponentName', 'name', 'Name']) || 'component'}-${index}`;
+
+  const rawClass = pickValue(['componentClass', 'ComponentClass', 'class', 'Class']);
+  const classId = Number(rawClass);
+  const classLabel = Number.isFinite(classId) ? (CATEGORY_LABELS[classId] || `Categoria ${classId}`) : String(rawClass || '');
+
+  const rawStatus = pickValue(['status', 'Status']);
+  const statusId = Number(rawStatus);
+  const statusLabel = Number.isFinite(statusId) ? (STATUS_LABELS[statusId] || `Status ${statusId}`) : String(rawStatus || '');
+
+  const rawValue = pickValue(['value', 'Value', 'unitValue', 'UnitValue']);
+  const value = rawValue === undefined || rawValue === null || rawValue === '' ? null : Number(rawValue);
+
+  return {
+    id,
+    name: pickValue(['componentName', 'ComponentName', 'name', 'Name']) || '',
+    classId: Number.isFinite(classId) ? classId : null,
+    classLabel,
+    statusId: Number.isFinite(statusId) ? statusId : null,
+    statusLabel,
+    details: pickValue(['details', 'Details', 'notes', 'Notes']) || '',
+    value: Number.isFinite(value) ? value : null,
+    address: pickValue(['address', 'Address', 'addressId', 'AddressId']) || '',
+    quantity: Number(pickValue(['quantity', 'Quantity']) || 0)
+  };
+};
 
 function Dashboard({ user, onLogout }) {
   const [items, setItems] = useState([]);
@@ -9,63 +55,58 @@ function Dashboard({ user, onLogout }) {
   const [showItemForm, setShowItemForm] = useState(false);
   const [actionError, setActionError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterCategory, setFilterCategory] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-
-  const isCoordinator = user?.role === 'Coordenação';
-
-  const availableCount = items.filter((item) => item.status === 'Disponível').length;
-  const loanedCount = items.filter((item) => item.status === 'Emprestado').length;
-  const damagedCount = items.filter((item) => item.status === 'Danificado').length;
+  const totalQuantity = items.reduce((sum, item) => sum + (item.quantity || 0), 0);
+  const uniqueAddresses = new Set(items.map((item) => item.address).filter(Boolean)).size;
 
   // Filtrar itens baseado em busca e filtros
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const filteredItems = items.filter((item) => {
     const searchableFields = [
-      item.description,
-      item.serialNumber,
-      item.category,
-      item.location,
-      item.status,
-      item.notes
+      item.id,
+      item.name,
+      item.classLabel,
+      item.statusLabel,
+      item.address,
+      item.details
     ];
     const matchesSearch =
       !normalizedQuery ||
       searchableFields.some((field) =>
         String(field || '').toLowerCase().includes(normalizedQuery)
       );
-    const matchesCategory = !filterCategory || item.category === filterCategory;
-    const matchesStatus = !filterStatus || item.status === filterStatus;
-    return matchesSearch && matchesCategory && matchesStatus;
+    return matchesSearch;
   });
 
-  const categories = [...new Set(items.map((item) => item.category))].sort();
-  const hasActiveFilters = Boolean(normalizedQuery || filterCategory || filterStatus);
+  const hasActiveFilters = Boolean(normalizedQuery);
 
-  useEffect(() => {
-    fetchItems();
-  }, []);
-
-  const fetchItems = async () => {
+  const fetchItems = useCallback(async () => {
+    setActionError('');
+    setLoading(true);
     try {
       const token = localStorage.getItem('voidVssToken');
-      const response = await fetch(`${API_URL}/item`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
+      const headers = token ? { 'Authorization': `Bearer ${token}` } : undefined;
+      const response = await fetch(`${API_URL}/api/Component/getComponent`, { headers });
 
-      if (response.ok) {
-        const data = await response.json();
-        setItems(data);
+      if (!response.ok) {
+        setActionError('Erro ao buscar componentes');
+        return;
       }
+
+      const data = await response.json();
+      const rawItems = Array.isArray(data) ? data : data ? [data] : [];
+      setItems(rawItems.map((item, index) => normalizeComponent(item, index)));
     } catch (error) {
-      console.error('Erro ao buscar itens:', error);
+      console.error('Erro ao buscar componentes:', error);
+      setActionError('Erro ao buscar componentes');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchItems();
+  }, [fetchItems]);
 
   const handleItemCreated = () => {
     setShowItemForm(false);
@@ -74,60 +115,6 @@ function Dashboard({ user, onLogout }) {
 
   const handleClearFilters = () => {
     setSearchQuery('');
-    setFilterCategory('');
-    setFilterStatus('');
-  };
-
-  const handleStatusChange = async (itemId, status) => {
-    setActionError('');
-    try {
-      const token = localStorage.getItem('voidVssToken');
-      const response = await fetch(`${API_URL}/item/${itemId}/status`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ status })
-      });
-
-      if (!response.ok) {
-        const data = await response.json();
-        setActionError(data.error || 'Erro ao atualizar status');
-        return;
-      }
-
-      fetchItems();
-    } catch (error) {
-      setActionError('Erro ao atualizar status do item');
-    }
-  };
-
-  const handleDeleteItem = async (itemId) => {
-    setActionError('');
-    try {
-      const token = localStorage.getItem('voidVssToken');
-      const response = await fetch(`${API_URL}/item/${itemId}`, {
-        method: 'DELETE',
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      if (!response.ok) {
-        if (response.status === 403) {
-          setActionError('Você não tem permissão para remover itens. Apenas usuários com papel "Coordenação" podem remover.');
-        } else {
-          const data = await response.json();
-          setActionError(data.error || 'Erro ao remover item');
-        }
-        return;
-      }
-
-      fetchItems();
-    } catch (error) {
-      setActionError('Erro ao remover item');
-    }
   };
 
   return (
@@ -135,7 +122,7 @@ function Dashboard({ user, onLogout }) {
       <header className="dashboard-header">
         <h1>📦 VoidStock Dashboard</h1>
         <div className="user-info">
-          <span>Bem-vindo, {user?.name}! ({isCoordinator ? 'Coordenação' : 'Membro'})</span>
+          <span>Bem-vindo, {user?.name}!</span>
           <button onClick={onLogout} className="btn-logout">Sair</button>
         </div>
       </header>
@@ -148,16 +135,12 @@ function Dashboard({ user, onLogout }) {
               <strong>{items.length}</strong>
             </article>
             <article className="summary-card">
-              <span>Disponíveis</span>
-              <strong>{availableCount}</strong>
+              <span>Quantidade total</span>
+              <strong>{totalQuantity}</strong>
             </article>
             <article className="summary-card">
-              <span>Emprestados</span>
-              <strong>{loanedCount}</strong>
-            </article>
-            <article className="summary-card">
-              <span>Danificados</span>
-              <strong>{damagedCount}</strong>
+              <span>Endereços únicos</span>
+              <strong>{uniqueAddresses}</strong>
             </article>
           </section>
 
@@ -178,38 +161,14 @@ function Dashboard({ user, onLogout }) {
             <div className="search-box">
               <input
                 type="text"
-                placeholder="🔍 Buscar por descrição, série, categoria, localização ou observações..."
+                placeholder="🔍 Buscar por nome, categoria, status, endereço ou ID..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="search-input"
               />
             </div>
-            
-            <div className="filter-controls">
-              <select
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-                className="filter-select"
-              >
-                <option value="">Todas as categorias</option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-
-              <select
-                value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
-                className="filter-select"
-              >
-                <option value="">Todos os status</option>
-                <option value="Disponível">Disponível</option>
-                <option value="Emprestado">Emprestado</option>
-                <option value="Danificado">Danificado</option>
-                <option value="Arquivado">Arquivado</option>
-              </select>
-
-              {hasActiveFilters && (
+            {hasActiveFilters && (
+              <div className="filter-controls">
                 <button
                   type="button"
                   className="btn-clear-filters"
@@ -217,8 +176,8 @@ function Dashboard({ user, onLogout }) {
                 >
                   Limpar filtros
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           <div className="items-list">
@@ -243,49 +202,31 @@ function Dashboard({ user, onLogout }) {
               <table className="items-table">
                 <thead>
                   <tr>
-                    <th>Descrição</th>
-                    <th>Série</th>
+                    <th>ID</th>
+                    <th>Nome</th>
                     <th>Categoria</th>
-                    <th>Localização</th>
-                    <th>Valor Unitário</th>
                     <th>Status</th>
-                    <th>Ações</th>
+                    <th>Endereço</th>
+                    <th>Quantidade</th>
+                    <th>Valor</th>
+                    <th>Detalhes</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredItems.map((item) => (
                     <tr key={item.id}>
-                      <td>{item.description}</td>
-                      <td>{item.serialNumber}</td>
-                      <td>{item.category}</td>
-                      <td>{item.location}</td>
-                      <td>R$ {parseFloat(item.unitValue).toFixed(2)}</td>
+                      <td>{item.id}</td>
+                      <td>{item.name}</td>
+                      <td>{item.classLabel}</td>
+                      <td>{item.statusLabel || '-'}</td>
+                      <td>{item.address}</td>
+                      <td>{item.quantity}</td>
                       <td>
-                        <select
-                          className="status-select"
-                          value={item.status}
-                          onChange={(event) => handleStatusChange(item.id, event.target.value)}
-                        >
-                          <option value="Disponível">Disponível</option>
-                          <option value="Danificado">Danificado</option>
-                          <option value="Emprestado">Emprestado</option>
-                          <option value="Arquivado">Arquivado</option>
-                        </select>
+                        {Number.isFinite(item.value)
+                          ? `R$ ${item.value.toFixed(2)}`
+                          : '-'}
                       </td>
-                      <td>
-                        {isCoordinator && (
-                          <button
-                            type="button"
-                            className="btn-delete-item"
-                            onClick={() => handleDeleteItem(item.id)}
-                          >
-                            Remover
-                          </button>
-                        )}
-                        {!isCoordinator && (
-                          <span className="action-info">Somente Coordenação pode remover</span>
-                        )}
-                      </td>
+                      <td>{item.details || '-'}</td>
                     </tr>
                   ))}
                 </tbody>
